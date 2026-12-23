@@ -280,6 +280,8 @@
       min-width: 0;
       cursor: pointer;
       outline: none;
+      scroll-margin-top: calc(var(--header-h) + 20px);
+      scroll-margin-bottom: 24px;
     }
     .poster-wrap {
       position: relative;
@@ -293,6 +295,10 @@
     .card:hover .poster-wrap, .card:focus-visible .poster-wrap {
       transform: scale(1.045);
       box-shadow: 0 18px 38px rgba(0, 0, 0, .5);
+    }
+    .card:focus-visible .poster-wrap {
+      outline: 2px solid var(--accent2);
+      outline-offset: 3px;
     }
     .poster {
       width: 100%;
@@ -923,6 +929,7 @@ async function loadCatalogData() {
       batch: 60,
       filtered: [],
       modalIndex: -1,
+      focusedIndex: -1,
     };
 
     const $ = id => document.getElementById(id);
@@ -1060,6 +1067,7 @@ async function loadCatalogData() {
 
       state.filtered = arr;
       state.rendered = 0;
+      state.focusedIndex = -1;
       grid.innerHTML = '';
       empty.classList.toggle('show', arr.length === 0);
       $('resultsCount').textContent = `${arr.length} ${arr.length === 1 ? 'titolo' : 'titoli'}`;
@@ -1232,8 +1240,42 @@ async function loadCatalogData() {
       openModal(state.filtered[state.modalIndex].id);
     }
 
+    function getGridColumns() {
+      const cols = getComputedStyle(grid).gridTemplateColumns.trim();
+      if (!cols || cols === 'none') return 1;
+      return Math.max(1, cols.split(/\s+/).length);
+    }
+
+    function ensureRendered(index) {
+      while (state.rendered <= index && state.rendered < state.filtered.length) {
+        renderNext();
+      }
+    }
+
+    function focusCardAt(index) {
+      const len = state.filtered.length;
+      if (!len) return;
+      const clamped = Math.max(0, Math.min(len - 1, index));
+      ensureRendered(clamped);
+      const card = grid.children[clamped];
+      if (!card) return;
+      state.focusedIndex = clamped;
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function getFocusedCardIndex() {
+      const activeCard = document.activeElement?.closest?.('.card');
+      if (activeCard && grid.contains(activeCard)) {
+        const idx = Array.prototype.indexOf.call(grid.children, activeCard);
+        if (idx >= 0) return idx;
+      }
+      return state.focusedIndex;
+    }
+
     function closeModal(fromPopState = false) {
       const isPopState = fromPopState === true;
+      const returnIndex = state.modalIndex;
       $('modal').classList.remove('open');
       $('modal').setAttribute('aria-hidden', 'true');
       document.body.classList.remove('modal-open');
@@ -1244,6 +1286,9 @@ async function loadCatalogData() {
         } catch (_) {}
       } else {
         modalHistoryPushed = false;
+      }
+      if (returnIndex >= 0 && returnIndex < state.filtered.length) {
+        focusCardAt(returnIndex);
       }
     }
 
@@ -1342,6 +1387,14 @@ async function loadCatalogData() {
       if (card) openModal(card.dataset.id);
     });
 
+    grid.addEventListener('focusin', e => {
+      const card = e.target.closest?.('.card');
+      if (card && grid.contains(card)) {
+        const idx = Array.prototype.indexOf.call(grid.children, card);
+        if (idx >= 0) state.focusedIndex = idx;
+      }
+    });
+
     grid.addEventListener('keydown', e => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('card')) {
         e.preventDefault();
@@ -1370,9 +1423,31 @@ async function loadCatalogData() {
       if (e.key === 'Escape') {
         resetAllFilters();
         search.focus();
-      } else if (e.key === '/' && document.activeElement !== search) {
+        return;
+      }
+      if (e.key === '/' && document.activeElement !== search) {
         e.preventDefault();
         search.focus();
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
+        return;
+      }
+      if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+        if (!state.filtered.length) return;
+        e.preventDefault();
+        const current = getFocusedCardIndex();
+        if (current < 0) {
+          focusCardAt(0);
+          return;
+        }
+        const cols = getGridColumns();
+        if (e.key === 'ArrowRight') focusCardAt(current + 1);
+        else if (e.key === 'ArrowLeft') focusCardAt(current - 1);
+        else if (e.key === 'ArrowDown') focusCardAt(current + cols);
+        else if (e.key === 'ArrowUp') focusCardAt(current - cols);
       }
     });
 
